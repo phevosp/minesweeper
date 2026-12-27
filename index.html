@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minesweeper</title>
+<style>
+  :root { --s: 32px; --hi: #f7f8f9; --lo: #858b91; --face: #c3c7cb; --open: #dde0e3;
+    --veil: .5; /* how muted the picture is during play: 0 = full color, .85 = as with Space held */ }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 12px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    background: #2a3a40; color: #dfe7ea; font: 14px/1.4 Verdana, Tahoma, sans-serif;
+  }
+  .frame {
+    max-width: 100%; padding: 8px; background: var(--face);
+    border: 3px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi);
+  }
+  .bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 7px; margin-bottom: 8px;
+    border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo);
+  }
+  .led {
+    min-width: 66px; padding: 1px 6px; background: #1c0505; color: #ff3b30;
+    font: bold 26px/1.2 Consolas, "Courier New", monospace; text-align: right;
+  }
+  #new {
+    width: 60px; height: 60px; padding: 0; cursor: pointer;
+    background: var(--face); border: 3px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi);
+  }
+  #new svg { display: block; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  #new:active { border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
+  .scroll { overflow-x: auto; border: 3px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo); }
+  #stage { position: relative; width: calc(var(--s) * 30); height: calc(var(--s) * 16); background: #59636a; }
+  #pixels, #photo { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #pixels { image-rendering: pixelated; }
+  #photo { object-fit: cover; opacity: 0; pointer-events: none; z-index: 1; }
+  .won #photo { opacity: 1; transition: opacity 2.5s ease 1.2s; }
+  #board {
+    position: absolute; inset: 0; display: grid;
+    grid-template: repeat(16, var(--s)) / repeat(30, var(--s));
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
+  }
+  .t {
+    display: flex; align-items: center; justify-content: center;
+    font-weight: bold; font-size: calc(var(--s) * .62); line-height: 1; cursor: default;
+  }
+  .t.hidden, .t.flag {
+    background: var(--face); border: calc(var(--s) * .1) solid;
+    border-color: var(--hi) var(--lo) var(--lo) var(--hi);
+  }
+  .playing .t.hidden:active { background: var(--open); border: 1px solid #aab0b5; }
+  .t.open { background: var(--open); box-shadow: inset 1px 1px 0 #aab0b5; }
+  .t.mine { background: var(--open); box-shadow: inset 1px 1px 0 #aab0b5; }
+  .t.boom { background: #e5382c; }
+  .t.wrong { background: #f2a9a3; }
+  /* A cleared tile is a gray veil over the pixel underneath; the sharp photo then fades in on top. */
+  .t.pixel { background: rgba(221, 224, 227, var(--veil)); color: transparent !important; transition: background-color .45s, color .3s; }
+  .t.pixel svg { opacity: 0; transition: opacity .3s; }
+  .t.pixel.slow { transition: background-color 1.5s, color 1.2s; }
+  .t.pixel.slow svg { transition: opacity 1.2s; }
+  .peek .t.pixel { background: rgba(221, 224, 227, .85); transition: none; }
+  .peek .t.pixel svg { opacity: 1; transition: none; }
+  .peek .t.pixel.n1 { color: #0000f5 !important; } .peek .t.pixel.n2 { color: #007b00 !important; }
+  .peek .t.pixel.n3 { color: #e00000 !important; } .peek .t.pixel.n4 { color: #00007b !important; }
+  .peek .t.pixel.n5 { color: #7b0000 !important; } .peek .t.pixel.n6 { color: #007b7b !important; }
+  .peek .t.pixel.n7 { color: #000 !important; }    .peek .t.pixel.n8 { color: #666 !important; }
+  .n1 { color: #0000f5; } .n2 { color: #007b00; } .n3 { color: #e00000; } .n4 { color: #00007b; }
+  .n5 { color: #7b0000; } .n6 { color: #007b7b; } .n7 { color: #000; }    .n8 { color: #666; }
+  .t svg { width: 76%; height: 76%; pointer-events: none; }
+  .foot { display: flex; flex-wrap: wrap; gap: 6px 22px; justify-content: center; align-items: center; }
+  #msg { min-height: 1.4em; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <div class="bar">
+    <div class="led" id="mines" aria-label="Mines left">099</div>
+    <button id="new" title="New game (F2)" aria-label="New game"></button>
+    <div class="led" id="time" aria-label="Seconds">000</div>
+  </div>
+  <div class="scroll">
+    <div id="stage">
+      <canvas id="pixels" width="30" height="16"></canvas>
+      <img id="photo" alt="">
+      <div id="board"></div>
+    </div>
+  </div>
+</div>
+<div id="msg" role="status"></div>
+<div class="foot">
+  <span>Right-click or long-press: flag</span>
+  <span>Click a number: open its neighbors</span>
+  <span>Hold Space: show numbers</span>
+</div>
+
+<script>
+window.PHOTOS = ["p1.bin","p2.bin","p3.bin"];
+// The key is the part of the address after "#". Browsers never send that part to the website.
+let lastUrl;
+window.openPhoto = async name => {
+  const text = location.hash.slice(1).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = Uint8Array.from(atob(text), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const reply = await fetch(name, { cache: 'no-cache' });
+  if (!reply.ok) throw new Error('missing ' + name);
+  const data = await reply.arrayBuffer();
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, key, data.slice(12));
+  if (lastUrl) URL.revokeObjectURL(lastUrl);
+  return lastUrl = URL.createObjectURL(new Blob([plain]));
+};
+addEventListener('hashchange', () => location.reload());
+</script>
+<script>
+const ROWS = 16, COLS = 30, MINES = 99, N = ROWS * COLS;
+const REVEAL_DELAY = 3000;   // milliseconds a solved tile keeps its number before fading
+const $ = id => document.getElementById(id);
+const FLAG = '<svg viewBox="0 0 16 16"><path d="M8 2v11" stroke="#111" stroke-width="1.6"/><path d="M8.6 1.5v6.5L2.5 4.8z" fill="#e00000"/><path d="M4 14.5h8l-2-2.5H6z" fill="#111"/></svg>';
+const MINE = '<svg viewBox="0 0 16 16"><path d="M8 1v14M1 8h14M3 3l10 10M13 3L3 13" stroke="#111" stroke-width="1.3"/><circle cx="8" cy="8" r="4.6" fill="#111"/><circle cx="6.5" cy="6.5" r="1.2" fill="#fff"/></svg>';
+
+// The button's angel, drawn as pixel art on an 18 x 18 grid.
+function angel(kind) {
+  const INK = '#3a1d16', LENS = '#38235f', LIGHT = '#86c8ff', MID = '#3f8cf5', DEEP = '#2b62d9', grid = {};
+  const put = (color, ...cells) => cells.forEach(([x, y]) => grid[x + ',' + y] = color);
+  const both = (color, ...cells) => put(color, ...cells, ...cells.map(([x, y]) => [17 - x, y]));   // mirrored
+  const run = (y, a, b) => Array.from({ length: b - a + 1 }, (_, i) => [a + i, y]);
+  // Face: dark outline, lit from the upper right.
+  const inside = (x, y) => Math.hypot(x - 8.5, y - 11) <= 6.8;
+  for (let y = 0; y < 18; y++) for (let x = 0; x < 18; x++) if (inside(x, y)) {
+    const edge = !inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1);
+    const d = Math.hypot(x - 11, y - 8);
+    put(edge ? INK : d < 4.2 ? '#ffe04a' : d < 7.6 ? '#ffc52e' : '#f79a2c', [x, y]);
+  }
+  // Halo: level, or knocked sideways after a loss.
+  if (kind === 'lost') {
+    put(LIGHT, ...run(0, 4, 8), ...run(1, 9, 12));
+    put(MID, [3, 1], [4, 2], [13, 2], [13, 3]);
+    put(DEEP, ...run(3, 5, 8), ...run(4, 9, 12));
+  } else {
+    put(LIGHT, ...run(0, 5, 12));
+    both(MID, [4, 1], [3, 1], [3, 2], [4, 3]);
+    put(DEEP, ...run(3, 5, 12));
+  }
+  if (kind === 'playing') both(INK, [5, 10], [6, 9], [7, 10], [5, 12], [6, 13], ...run(14, 7, 8));
+  if (kind === 'won') {
+    both(LENS, ...run(8, 2, 8), ...run(9, 3, 7), ...run(10, 3, 6), ...run(11, 4, 5));
+    put('#a08be0', [4, 9], [11, 9]);
+    both(INK, [6, 13], ...run(14, 7, 8));
+  }
+  if (kind === 'lost') {
+    both(INK, [5, 7], [7, 7], [6, 8], [5, 9], [7, 9], [8, 12], [7, 13], [8, 14]);
+    both('#b3246f', [8, 13]);
+  }
+  return '<svg viewBox="0 0 18 18" shape-rendering="crispEdges">' + Object.entries(grid).map(([cell, color]) => {
+    const [x, y] = cell.split(',');
+    return `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${color}"/>`;
+  }).join('') + '</svg>';
+}
+const FACES = { playing: angel('playing'), won: angel('won'), lost: angel('lost') };
+
+const NEAR = Array.from({ length: N }, (_, i) => {
+  const r = Math.floor(i / COLS), c = i % COLS, out = [];
+  for (let y = r - 1; y <= r + 1; y++) for (let x = c - 1; x <= c + 1; x++)
+    if ((y !== r || x !== c) && y >= 0 && x >= 0 && y < ROWS && x < COLS) out.push(y * COLS + x);
+  return out;
+});
+
+let mine, count, opened, flagged, phase, hit, seconds, ticker, solvedAt, revealTimer, round = 0;
+
+const tiles = Array.from({ length: N }, (_, i) => {
+  const el = document.createElement('div');
+  el.dataset.i = i;
+  $('board').append(el);
+  return el;
+});
+
+/* ---------- photo ---------- */
+function pickPhoto() {
+  const list = window.PHOTOS || [];
+  let last = null;
+  try { last = localStorage.getItem('lastPhoto'); } catch {}
+  const pool = list.length > 1 ? list.filter(p => p !== last) : list;
+  const name = pool[Math.floor(Math.random() * pool.length)];
+  try { if (name) localStorage.setItem('lastPhoto', name); } catch {}
+  return name;
+}
+
+function loadPhoto() {
+  const mineRound = round, ctx = $('pixels').getContext('2d');
+  ctx.clearRect(0, 0, COLS, ROWS);
+  $('photo').removeAttribute('src');
+  const name = pickPhoto();
+  if (!name) { $('msg').textContent = 'No photos yet. Add some to the photos folder, then run update-photos.cmd.'; return; }
+  const img = new Image();
+  img.onload = () => {
+    if (mineRound !== round) return;
+    pixelate(img, ctx);
+    $('photo').src = img.src;
+  };
+  img.onerror = () => { if (mineRound === round) $('msg').textContent = 'Could not load the picture ' + name; };
+  // The private website defines openPhoto to unscramble pictures (see build-site.ps1).
+  if (window.openPhoto) openPhoto(name).then(
+    url => { if (mineRound === round) img.src = url; },
+    () => { if (mineRound === round) $('msg').textContent = 'The picture is locked. Please open the full link you were sent.'; });
+  else img.src = 'photos/' + encodeURIComponent(name);
+}
+
+/* Wide photos fill the board, cropped around the center. Tall photos are shown whole in the
+   middle, on a whole number of columns, with the sides left blank.
+   Halving repeatedly makes each pixel a true average. */
+function pixelate(img, ctx) {
+  const W = img.naturalWidth, H = img.naturalHeight;
+  const cols = W < H ? Math.max(1, Math.round(ROWS * W / H)) : COLS;
+  const left = Math.floor((COLS - cols) / 2), ratio = cols / ROWS;
+  const sw = Math.min(W, H * ratio), sh = sw / ratio;
+  let w = cols * 32, h = ROWS * 32;
+  let cur = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  let c = cur.getContext('2d');
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(img, (W - sw) / 2, (H - sh) / 2, sw, sh, 0, 0, w, h);
+  while (w > cols) {
+    w /= 2; h /= 2;
+    const next = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    next.getContext('2d').drawImage(cur, 0, 0, w, h);
+    cur = next;
+  }
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--open').trim();
+  ctx.fillRect(0, 0, COLS, ROWS);
+  ctx.drawImage(cur, left, 0);
+  // Line the sharp photo up with its pixels.
+  $('photo').style.left = left / COLS * 100 + '%';
+  $('photo').style.width = cols / COLS * 100 + '%';
+}
+
+/* ---------- game ---------- */
+function newGame() {
+  round++;
+  clearInterval(ticker);
+  mine = new Uint8Array(N); count = new Uint8Array(N);
+  opened = new Uint8Array(N); flagged = new Uint8Array(N);
+  solvedAt = new Float64Array(N).fill(Infinity);
+  phase = 'ready'; hit = -1; seconds = 0;
+  $('msg').textContent = '';
+  loadPhoto();
+  draw();
+}
+
+function layMines(first) {
+  const safe = new Set([first, ...NEAR[first]]);   // first click always opens an area
+  const spots = [...Array(N).keys()].filter(i => !safe.has(i));
+  for (let k = 0; k < MINES; k++) {
+    const j = k + Math.floor(Math.random() * (spots.length - k));
+    [spots[k], spots[j]] = [spots[j], spots[k]];
+    mine[spots[k]] = 1;
+  }
+  for (let i = 0; i < N; i++) count[i] = NEAR[i].filter(j => mine[j]).length;
+  phase = 'playing';
+  ticker = setInterval(() => { seconds = Math.min(999, seconds + 1); $('time').textContent = pad(seconds); }, 1000);
+}
+
+function openFrom(start) {
+  const stack = [start];
+  while (stack.length) {
+    const i = stack.pop();
+    if (opened[i] || flagged[i]) continue;
+    if (mine[i]) { hit = i; finish('lost'); return; }
+    opened[i] = 1;
+    if (!count[i]) stack.push(...NEAR[i]);
+  }
+}
+
+function click(i) {
+  if (phase === 'won' || phase === 'lost' || flagged[i]) return;
+  if (phase === 'ready') layMines(i);
+  if (!opened[i]) openFrom(i);
+  else if (count[i] && flagsNear(i) === count[i])
+    for (const j of NEAR[i]) if (phase === 'playing') openFrom(j);
+  if (phase === 'playing' && opened.reduce((a, b) => a + b) === N - MINES) finish('won');
+  draw();
+}
+
+function toggleFlag(i) {
+  if (phase === 'won' || phase === 'lost' || opened[i]) return;
+  if (tiles[i].classList.contains('pixel')) return;   // already part of the picture
+  flagged[i] ^= 1;
+  draw();
+}
+
+function finish(result) {
+  phase = result;
+  clearInterval(ticker);
+  $('msg').textContent = result === 'won' ? `Cleared in ${seconds} seconds.` : 'Boom. Click the face for a new board and a new photo.';
+}
+
+const flagsNear = i => NEAR[i].reduce((a, j) => a + flagged[j], 0);
+
+/* Which tiles are solved.
+   - number: every neighbor is opened or flagged, and the flag count matches it
+   - flag:   every neighbor is opened or flagged, and every number beside it is solved
+   Uses only what the player can see, so it never hints that a flag is wrong. */
+function solvedTiles() {
+  const settled = i => NEAR[i].every(j => opened[j] || flagged[j]);
+  const done = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (opened[i] && settled(i) && flagsNear(i) === count[i]) done[i] = 1;
+  const flags = [];
+  for (let i = 0; i < N; i++) if (flagged[i] && settled(i)) {
+    const nums = NEAR[i].filter(j => opened[j]);
+    if (nums.length && nums.every(j => done[j])) flags.push(i);
+  }
+  for (const i of flags) done[i] = 1;
+  return done;
+}
+
+/* Which tiles show their pixel: blanks at once, solved tiles after REVEAL_DELAY.
+   A tile that stops being solved (a flag was removed) starts its wait over. */
+function pixelTiles() {
+  const solved = solvedTiles(), now = performance.now(), show = new Uint8Array(N);
+  let next = Infinity;
+  for (let i = 0; i < N; i++) {
+    if (opened[i] && !count[i]) { show[i] = 1; continue; }
+    if (!solved[i]) { solvedAt[i] = Infinity; continue; }
+    if (solvedAt[i] === Infinity) solvedAt[i] = now;
+    const left = solvedAt[i] + REVEAL_DELAY - now;
+    if (left <= 0) show[i] = 1; else next = Math.min(next, left);
+  }
+  clearTimeout(revealTimer);
+  if (next < Infinity && phase !== 'won') revealTimer = setTimeout(draw, next + 5);
+  return show;
+}
+
+const pad = n => n < 0 ? '-' + String(-n).padStart(2, '0') : String(n).padStart(3, '0');
+
+function draw() {
+  const done = pixelTiles();
+  for (let i = 0; i < N; i++) {
+    let cls, body = '';
+    const num = opened[i] && count[i] ? ' n' + count[i] : '';
+    if (opened[i]) body = count[i] || '';
+    if (phase === 'won') { cls = 'pixel' + num; if (mine[i]) body = FLAG; }
+    else if (phase === 'lost' && i === hit) { cls = 'mine boom'; body = MINE; }
+    else if (phase === 'lost' && flagged[i] && !mine[i]) { cls = 'mine wrong'; body = FLAG; }
+    else if (phase === 'lost' && mine[i] && !flagged[i]) { cls = 'mine'; body = MINE; }
+    else if (opened[i]) cls = (!done[i] ? 'open' : count[i] ? 'pixel slow' : 'pixel') + num;
+    else if (flagged[i]) { cls = done[i] ? 'pixel slow' : 'flag'; body = FLAG; }
+    else cls = 'hidden';
+    const key = cls + '|' + body, el = tiles[i];
+    if (el._key !== key) {
+      if (el._body !== body) { el.innerHTML = body; el._body = body; }
+      el.className = 't ' + cls; el._key = key;
+    }
+  }
+  $('stage').className = phase;
+  $('mines').textContent = pad(phase === 'won' ? 0 : MINES - flagged.reduce((a, b) => a + b));
+  $('time').textContent = pad(seconds);
+  const face = FACES[phase] ? phase : 'playing';
+  if ($('new').dataset.face !== face) { $('new').dataset.face = face; $('new').innerHTML = FACES[face]; }
+}
+
+/* ---------- input ---------- */
+const at = e => { const t = e.target.closest('.t'); return t ? +t.dataset.i : -1; };
+let press = 0, longPressed = false, startX = 0, startY = 0;
+const board = $('board');
+board.addEventListener('contextmenu', e => e.preventDefault());
+board.addEventListener('pointerdown', e => {
+  const i = at(e);
+  longPressed = false;
+  if (i < 0) return;
+  if (e.pointerType === 'mouse') { if (e.button === 2) toggleFlag(i); return; }
+  startX = e.clientX; startY = e.clientY;
+  clearTimeout(press);
+  press = setTimeout(() => { longPressed = true; toggleFlag(i); navigator.vibrate?.(20); }, 350);
+});
+board.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) clearTimeout(press); });
+for (const t of ['pointerup', 'pointercancel']) board.addEventListener(t, () => clearTimeout(press));
+board.addEventListener('click', e => {
+  if (longPressed) { longPressed = false; return; }
+  const i = at(e);
+  if (i >= 0) click(i);
+});
+$('new').onclick = () => { newGame(); $('new').blur(); };
+addEventListener('keydown', e => {
+  if (e.key === 'F2') { e.preventDefault(); newGame(); }
+  if (e.code === 'Space' && !e.target.closest('button')) { e.preventDefault(); board.classList.add('peek'); }
+});
+addEventListener('keyup', e => { if (e.code === 'Space') board.classList.remove('peek'); });
+addEventListener('blur', () => board.classList.remove('peek'));
+
+function fit() {
+  const s = Math.min((innerWidth - 52) / COLS, (innerHeight - 208) / ROWS, 48);
+  document.documentElement.style.setProperty('--s', Math.max(22, Math.floor(s)) + 'px');
+}
+addEventListener('resize', fit);
+fit();
+newGame();
+</script>
+</body>
+</html>
