@@ -7,13 +7,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Minesweeper</title>
 <style>
-  :root { --s: 32px; --hi: #f7f8f9; --lo: #858b91; --face: #c3c7cb; --open: #dde0e3;
+  :root { --s: 32px; --hi: #fff; --lo: #808080; --face: #c0c0c0; --open: #dde0e3;
     --veil: .5; /* how muted the picture is during play: 0 = full color, .85 = as with Space held */ }
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; padding: 12px;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-    background: #2a3a40; color: #dfe7ea; font: 14px/1.4 Verdana, Tahoma, sans-serif;
+    background: #fff; color: #222; font: 14px/1.4 Verdana, Tahoma, sans-serif;
   }
   .frame {
     max-width: 100%; padding: 8px; background: var(--face);
@@ -25,9 +25,12 @@
     border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo);
   }
   .led {
-    min-width: 66px; padding: 1px 6px; background: #1c0505; color: #ff3b30;
-    font: bold 26px/1.2 Consolas, "Courier New", monospace; text-align: right;
+    display: flex; gap: 2px; padding: 3px; background: #000;
+    border: 2px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo);
   }
+  .led svg { display: block; width: 21px; height: 38px; }
+  .led polygon { fill: #3a0000; }
+  .led .on { fill: #f00; }
   #new {
     width: 60px; height: 60px; padding: 0; cursor: pointer;
     background: var(--face); border: 3px solid; border-color: var(--hi) var(--lo) var(--lo) var(--hi);
@@ -72,16 +75,23 @@
   .n1 { color: #0000f5; } .n2 { color: #007b00; } .n3 { color: #e00000; } .n4 { color: #00007b; }
   .n5 { color: #7b0000; } .n6 { color: #007b7b; } .n7 { color: #000; }    .n8 { color: #666; }
   .t svg { width: 76%; height: 76%; pointer-events: none; }
-  .foot { display: flex; flex-wrap: wrap; gap: 6px 22px; justify-content: center; align-items: center; }
+  /* Controls, always shown under the board. */
+  #hint { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 28px; }
+  #hint span { display: flex; align-items: center; gap: 7px; }
+  #hint svg { width: 17px; height: 24px; }
+  #hint kbd {
+    padding: 2px 8px; font: bold 11px Verdana, Tahoma, sans-serif;
+    background: #eee; border: 1px solid #777; border-bottom-width: 3px; border-radius: 4px;
+  }
   #msg { min-height: 1.4em; }
 </style>
 </head>
 <body>
 <div class="frame">
   <div class="bar">
-    <div class="led" id="mines" aria-label="Mines left">099</div>
+    <div class="led" id="mines" role="img" aria-label="Mines left"></div>
     <button id="new" title="New game (F2)" aria-label="New game"></button>
-    <div class="led" id="time" aria-label="Seconds">000</div>
+    <div class="led" id="time" role="img" aria-label="Seconds"></div>
   </div>
   <div class="scroll">
     <div id="stage">
@@ -91,15 +101,11 @@
     </div>
   </div>
 </div>
+<div id="hint"></div>
 <div id="msg" role="status"></div>
-<div class="foot">
-  <span>Right-click or long-press: flag</span>
-  <span>Click a number: open its neighbors</span>
-  <span>Hold Space: show numbers</span>
-</div>
 
 <script>
-window.PHOTOS = ["p1.bin","p2.bin","p3.bin"];
+window.PHOTOS = ["p1.bin","p2.bin","p3.bin","p4.bin","p5.bin","p6.bin","p7.bin","p8.bin","p9.bin","p10.bin","p11.bin","p12.bin","p13.bin","p14.bin","p15.bin","p16.bin","p17.bin","p18.bin","p19.bin","p20.bin","p21.bin","p22.bin","p23.bin","p24.bin","p25.bin","p26.bin","p27.bin","p28.bin","p29.bin","p30.bin","p31.bin","p32.bin","p33.bin","p34.bin","p35.bin","p36.bin","p37.bin","p38.bin","p39.bin","p40.bin","p41.bin","p42.bin","p43.bin","p44.bin","p45.bin","p46.bin","p47.bin","p48.bin","p49.bin","p50.bin","p51.bin","p52.bin","p53.bin","p54.bin","p55.bin"];
 // The key is the part of the address after "#". Browsers never send that part to the website.
 let lastUrl;
 window.openPhoto = async name => {
@@ -259,7 +265,7 @@ function layMines(first) {
   }
   for (let i = 0; i < N; i++) count[i] = NEAR[i].filter(j => mine[j]).length;
   phase = 'playing';
-  ticker = setInterval(() => { seconds = Math.min(999, seconds + 1); $('time').textContent = pad(seconds); }, 1000);
+  ticker = setInterval(() => { seconds = Math.min(999, seconds + 1); showLed('time', 'Seconds', seconds); }, 1000);
 }
 
 function openFrom(start) {
@@ -334,6 +340,22 @@ function pixelTiles() {
 
 const pad = n => n < 0 ? '-' + String(-n).padStart(2, '0') : String(n).padStart(3, '0');
 
+/* Seven-segment digits. Unlit segments stay faintly visible, as on a real display. */
+const SEGMENTS = {
+  a: '1.5,1 10.5,1 8,3.5 4,3.5', b: '11,1.5 11,10.3 8.5,8.8 8.5,4', c: '11,11.7 11,20.5 8.5,18 8.5,13.2',
+  d: '4,18.5 8,18.5 10.5,21 1.5,21', e: '1,11.7 1,20.5 3.5,18 3.5,13.2', f: '1,1.5 1,10.3 3.5,8.8 3.5,4',
+  g: '1.8,11 3.8,9.7 8.2,9.7 10.2,11 8.2,12.3 3.8,12.3',
+};
+const LIT = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g' };
+function showLed(id, label, value) {
+  const text = pad(value), el = $(id);
+  if (el.dataset.text === text) return;
+  el.dataset.text = text;
+  el.setAttribute('aria-label', `${label}: ${value}`);
+  el.innerHTML = [...text].map(ch => '<svg viewBox="0 0 12 22">' + Object.entries(SEGMENTS).map(([seg, points]) =>
+    `<polygon points="${points}"${LIT[ch].includes(seg) ? ' class="on"' : ''}/>`).join('') + '</svg>').join('');
+}
+
 function draw() {
   const done = pixelTiles();
   for (let i = 0; i < N; i++) {
@@ -354,11 +376,20 @@ function draw() {
     }
   }
   $('stage').className = phase;
-  $('mines').textContent = pad(phase === 'won' ? 0 : MINES - flagged.reduce((a, b) => a + b));
-  $('time').textContent = pad(seconds);
+  showLed('mines', 'Mines left', phase === 'won' ? 0 : MINES - flagged.reduce((a, b) => a + b));
+  showLed('time', 'Seconds', seconds);
   const face = FACES[phase] ? phase : 'playing';
   if ($('new').dataset.face !== face) { $('new').dataset.face = face; $('new').innerHTML = FACES[face]; }
 }
+
+/* ---------- controls ---------- */
+const mouse = side => `<svg viewBox="0 0 19 26"><rect x="1" y="1" width="17" height="24" rx="8" fill="#fff"/>
+  <path d="${side === 'left' ? 'M9.5 1H9a8 8 0 0 0-8 8v2h8.5z' : 'M9.5 1h.5a8 8 0 0 1 8 8v2H9.5z'}" fill="#e00000"/>
+  <path d="M1 11h17M9.5 1v10" stroke="#222"/><rect x="1" y="1" width="17" height="24" rx="8" fill="none" stroke="#222" stroke-width="1.5"/></svg>`;
+$('hint').innerHTML = (matchMedia('(hover: none) and (pointer: coarse)').matches
+  ? [['<kbd>Tap</kbd>', 'open'], ['<kbd>Hold</kbd>', 'flag']]
+  : [[mouse('left'), 'open'], [mouse('right'), 'flag'], ['<kbd>Hold Space</kbd>', 'numbers']]
+).map(([icon, word]) => `<span>${icon}${word}</span>`).join('');
 
 /* ---------- input ---------- */
 const at = e => { const t = e.target.closest('.t'); return t ? +t.dataset.i : -1; };
@@ -390,7 +421,7 @@ addEventListener('keyup', e => { if (e.code === 'Space') board.classList.remove(
 addEventListener('blur', () => board.classList.remove('peek'));
 
 function fit() {
-  const s = Math.min((innerWidth - 52) / COLS, (innerHeight - 208) / ROWS, 48);
+  const s = Math.min((innerWidth - 52) / COLS, (innerHeight - 216) / ROWS, 48);
   document.documentElement.style.setProperty('--s', Math.max(22, Math.floor(s)) + 'px');
 }
 addEventListener('resize', fit);
